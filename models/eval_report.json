@@ -1,0 +1,22 @@
+{
+  "deployed_model": "logistic_regression",
+  "train_rows": 5634,
+  "test_rows": 1409,
+  "churn_rate": 0.2653698707936959,
+  "models": {
+    "logistic_regression": {
+      "accuracy": 0.7381121362668559,
+      "precision": 0.504302925989673,
+      "recall": 0.7834224598930482,
+      "f1": 0.6136125654450262,
+      "roc_auc": 0.8416388953473353
+    },
+    "hist_gradient_boosting": {
+      "accuracy": 0.7906316536550745,
+      "precision": 0.6246056782334385,
+      "recall": 0.5294117647058824,
+      "f1": 0.573082489146165,
+      "roc_auc": 0.8328063241106719
+    }
+  }
+}

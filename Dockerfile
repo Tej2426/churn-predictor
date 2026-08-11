@@ -1,0 +1,14 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY pyproject.toml .
+COPY src/ src/
+COPY ui/ ui/
+COPY data/ data/
+COPY models/ models/
+
+RUN pip install --no-cache-dir .
+
+EXPOSE 8005
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "8005"]

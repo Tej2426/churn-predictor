@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="mb-10">
+    <h1 class="text-2xl font-semibold text-white">Which customers are about to churn — and why</h1>
+    <p class="mt-2 text-sm text-slate-400 max-w-2xl">
+        Every prediction comes with the factors that actually drove it, computed directly from the
+        model's own coefficients, so a retention team knows what to act on, not just who to worry about.
+    </p>
+</div>
+
+{% if eval_report %}
+<div class="grid grid-cols-2 sm:grid-cols-5 gap-4 mb-10">
+    {% set m = eval_report.models[eval_report.deployed_model] %}
+    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+        <div class="text-xs text-slate-500 uppercase tracking-wide">Accuracy</div>
+        <div class="mt-1 text-xl font-semibold text-white">{{ "%.0f"|format(m.accuracy * 100) }}%</div>
+    </div>
+    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+        <div class="text-xs text-slate-500 uppercase tracking-wide">Recall</div>
+        <div class="mt-1 text-xl font-semibold text-white">{{ "%.0f"|format(m.recall * 100) }}%</div>
+    </div>
+    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+        <div class="text-xs text-slate-500 uppercase tracking-wide">Precision</div>
+        <div class="mt-1 text-xl font-semibold text-white">{{ "%.0f"|format(m.precision * 100) }}%</div>
+    </div>
+    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+        <div class="text-xs text-slate-500 uppercase tracking-wide">ROC-AUC</div>
+        <div class="mt-1 text-xl font-semibold text-white">{{ "%.2f"|format(m.roc_auc) }}</div>
+    </div>
+    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+        <div class="text-xs text-slate-500 uppercase tracking-wide">Base churn rate</div>
+        <div class="mt-1 text-xl font-semibold text-white">{{ "%.0f"|format(eval_report.churn_rate * 100) }}%</div>
+    </div>
+</div>
+{% endif %}
+
+<div class="grid lg:grid-cols-5 gap-8">
+    <!-- At-risk customers table -->
+    <div class="lg:col-span-3">
+        <h2 class="text-sm font-medium text-slate-300 mb-3">Highest-risk customers right now</h2>
+        <div id="customer-table" class="rounded-xl border border-slate-800 bg-slate-900/40 overflow-hidden">
+            <div class="p-6 text-sm text-slate-500">Loading...</div>
+        </div>
+    </div>
+
+    <!-- Score a hypothetical customer -->
+    <div class="lg:col-span-2">
+        <h2 class="text-sm font-medium text-slate-300 mb-3">Score a hypothetical customer</h2>
+        <form id="predict-form" class="rounded-xl border border-slate-800 bg-slate-900/40 p-5 space-y-3">
+            <div>
+                <label class="block text-xs text-slate-400 mb-1">Tenure (months)</label>
+                <input name="tenure" type="number" value="6" min="0" max="100" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 mb-1">Monthly charges ($)</label>
+                <input name="MonthlyCharges" type="number" step="0.01" value="70" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm">
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 mb-1">Contract</label>
+                <select name="Contract" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm">
+                    {% for v in category_options.Contract %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 mb-1">Internet service</label>
+                <select name="InternetService" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm">
+                    {% for v in category_options.InternetService %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs text-slate-400 mb-1">Payment method</label>
+                <select name="PaymentMethod" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm">
+                    {% for v in category_options.PaymentMethod %}<option value="{{ v }}">{{ v }}</option>{% endfor %}
+                </select>
+            </div>
+            <button type="submit" class="w-full rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white hover:bg-primary-700 transition-colors">
+                Predict
+            </button>
+        </form>
+        <div id="predict-result" class="mt-4"></div>
+    </div>
+</div>
+
+<script>
+    const DEFAULTS = {
+        SeniorCitizen: 0, gender: "Female", Partner: "No", Dependents: "No",
+        PhoneService: "Yes", MultipleLines: "No", OnlineSecurity: "No",
+        OnlineBackup: "No", DeviceProtection: "No", TechSupport: "No",
+        StreamingTV: "No", StreamingMovies: "No", PaperlessBilling: "Yes",
+        TotalCharges: 0,
+    };
+
+    function riskBadge(tier) {
+        const styles = {
+            high: "bg-red-500/10 text-red-400 ring-red-500/20",
+            medium: "bg-amber-500/10 text-amber-400 ring-amber-500/20",
+            low: "bg-emerald-500/10 text-emerald-400 ring-emerald-500/20",
+        };
+        return `<span class="text-xs px-2 py-0.5 rounded-full ring-1 ring-inset ${styles[tier]}">${tier}</span>`;
+    }
+
+    async function loadCustomers() {
+        const res = await fetch('/api/customers?limit=15');
+        const customers = await res.json();
+        const rows = customers.map(c => `
+            <tr class="border-t border-slate-800 hover:bg-slate-800/30">
+                <td class="px-4 py-2 text-xs font-mono text-slate-400">${c.customer_id}</td>
+                <td class="px-4 py-2 text-sm">${c.tenure}mo, ${c.contract}</td>
+                <td class="px-4 py-2 text-sm font-mono">${(c.churn_probability * 100).toFixed(0)}%</td>
+                <td class="px-4 py-2">${riskBadge(c.risk_tier)}</td>
+            </tr>
+        `).join('');
+        document.getElementById('customer-table').innerHTML = `
+            <table class="w-full text-sm">
+                <thead><tr class="text-left text-xs text-slate-500 uppercase">
+                    <th class="px-4 py-3">Customer</th><th class="px-4 py-3">Profile</th>
+                    <th class="px-4 py-3">Risk</th><th class="px-4 py-3">Tier</th>
+                </tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+    loadCustomers();
+
+    document.getElementById('predict-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = new FormData(e.target);
+        const payload = { ...DEFAULTS };
+        for (const [k, v] of form.entries()) {
+            payload[k] = (k === 'tenure') ? parseInt(v) : (k === 'MonthlyCharges' ? parseFloat(v) : v);
+        }
+        payload.TotalCharges = payload.tenure * payload.MonthlyCharges;
+
+        const res = await fetch('/api/predict', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const result = await res.json();
+
+        const factorsHtml = result.top_factors.map(f => `
+            <li class="flex justify-between text-xs">
+                <span class="text-slate-400">${f.feature}</span>
+                <span class="${f.direction === 'increases risk' ? 'text-red-400' : 'text-emerald-400'}">${f.direction}</span>
+            </li>
+        `).join('');
+
+        document.getElementById('predict-result').innerHTML = `
+            <div class="rounded-xl border border-primary-500/30 bg-primary-500/5 p-5">
+                <div class="flex items-center justify-between mb-3">
+                    <span class="text-2xl font-semibold text-white">${(result.churn_probability * 100).toFixed(0)}%</span>
+                    ${riskBadge(result.risk_tier)}
+                </div>
+                <ul class="space-y-1.5">${factorsHtml}</ul>
+            </div>
+        `;
+    });
+</script>
+{% endblock %}
